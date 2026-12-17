@@ -998,6 +998,7 @@ $('resetOrderBtn').onclick = resetOrder;
 $('resetOrderBanner').onclick = resetOrder;
 
 /* ---------- Screenshots of the phone ---------- */
+const PIN = { position: 'static', left: 'auto', right: 'auto', top: 'auto', bottom: 'auto', transform: 'none', margin: '0' };
 async function savePhone(full) {
   const sc = $('scroller'), content = $('content'), screen = document.querySelector('.screen');
   const pill = $('loadPill'), pillShown = pill.style.display;
@@ -1020,7 +1021,44 @@ async function savePhone(full) {
       node = $('phone');
       opts = { ...opts, pixelRatio: 2, backgroundColor: 'transparent', style: { transform: 'none', margin: '0' } };
     }
-    const url = await htmlToImage.toPng(node, opts);
+    // Tile photos are drawn by hand afterwards: browsers (Safari especially) often skip big
+    // images inside html-to-image's SVG snapshot, which left the grid blank.
+    const tiles = [...document.querySelectorAll('#grid .tile')].map(t => ({ img: t.querySelector('img'), r: t.getBoundingClientRect() }));
+    const nr = node.getBoundingClientRect(), scaleLive = nr.width / node.offsetWidth;
+    const userFilter = opts.filter;
+    opts.filter = n => !(n.tagName === 'IMG' && n.closest && n.closest('.tile')) && userFilter(n);
+    const canvas = await htmlToImage.toCanvas(node, opts);
+    const ctx = canvas.getContext('2d'), k = canvas.width / node.offsetWidth;
+    const clip = full ? null : (() => { const r = document.querySelector('.screen').getBoundingClientRect(); return { x: (r.left - nr.left) / scaleLive, y: (r.top - nr.top) / scaleLive, w: r.width / scaleLive, h: r.height / scaleLive }; })();
+    for (const t of tiles) {
+      const src = t.img.getAttribute('src'); if (!src) continue;
+      const im = new Image(); im.src = src; try { await im.decode(); } catch { continue; }
+      let x = (t.r.left - nr.left) / scaleLive, y = (t.r.top - nr.top) / scaleLive, w = t.r.width / scaleLive, h = t.r.height / scaleLive;
+      ctx.save();
+      if (clip) { ctx.beginPath(); ctx.roundRect(clip.x * k, clip.y * k, clip.w * k, clip.h * k, 48 * k); ctx.clip(); }
+      ctx.beginPath(); ctx.rect(x * k, y * k, w * k, h * k); ctx.clip();
+      const it = items().find(i => i.id === t.img.closest('.tile').dataset.id) || {};
+      const c = it.crop || { x: 50, y: 50, z: 1 };
+      const sc0 = Math.max(w / im.naturalWidth, h / im.naturalHeight), dw = im.naturalWidth * sc0, dh = im.naturalHeight * sc0;
+      let dx = x + (w - dw) * c.x / 100, dy = y + (h - dh) * c.y / 100;
+      // zoom around the object-position point, like the CSS transform-origin
+      const ox = x + w * c.x / 100, oy = y + h * c.y / 100;
+      dx = ox + (dx - ox) * c.z; dy = oy + (dy - oy) * c.z;
+      ctx.drawImage(im, dx * k, dy * k, dw * c.z * k, dh * c.z * k);
+      ctx.restore();
+    }
+    // redraw small overlays (carousel / reel icons, NEW badge) on top
+    for (const t of document.querySelectorAll('#grid .tile .ticon, #grid .tile .badge')) {
+      const r = t.getBoundingClientRect(); const x = (r.left - nr.left) / scaleLive, y = (r.top - nr.top) / scaleLive;
+      const snap = await htmlToImage.toCanvas(t, { pixelRatio: k, skipFonts: true, width: r.width / scaleLive, height: r.height / scaleLive, style: PIN }).catch(() => null);
+      if (snap && (!clip || (y >= clip.y && y < clip.y + clip.h))) ctx.drawImage(snap, x * k, y * k, r.width / scaleLive * k, r.height / scaleLive * k);
+    }
+    if (!full) for (const el of [document.querySelector('.navbar'), document.querySelector('.homebar')]) {
+      const r = el.getBoundingClientRect();
+      const snap = await htmlToImage.toCanvas(el, { pixelRatio: k, skipFonts: true, filter: opts.filter, width: r.width / scaleLive, height: r.height / scaleLive, style: PIN }).catch(() => null);
+      if (snap) ctx.drawImage(snap, (r.left - nr.left) / scaleLive * k, (r.top - nr.top) / scaleLive * k, r.width / scaleLive * k, r.height / scaleLive * k);
+    }
+    const url = canvas.toDataURL('image/png');
     const a = document.createElement('a');
     const d = new Date(), pad = n => String(n).padStart(2, '0');
     a.download = `${S.handle}-grid-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}${full ? '-full' : ''}.png`;
