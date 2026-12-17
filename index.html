@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>AR GRID PLANNER</title>
+<meta name="theme-color" content="#0c0f14">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="AR Grid">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
 <style>
   :root{
     --bg:#0c0f14; --ink:#f5f5f5; --muted:#a8a8a8; --chip:#262a33; --line:#2a2f38;
@@ -161,26 +169,58 @@
   .toast.show{opacity:1;transform:translateX(-50%)}
 
   /* Phone-sized screens: the mock becomes the page, panel goes below */
+  .mobonly{display:none}
+  .sheetbg{display:none}
   @media (max-width:760px){
-    body{flex-direction:column;align-items:center;padding:0;gap:0}
-    .phone{order:-1;width:100vw;height:88svh;border-radius:0;padding:0;box-shadow:none}
+    html,body{height:100%;overflow:hidden}
+    body{display:block;padding:0;background:var(--bg)}
+    .phone{position:fixed;inset:0;width:100%;height:100%;border-radius:0;padding:0;box-shadow:none;background:var(--bg);transform:none!important;margin:0!important}
     .screen{border-radius:0}
     .island,.status,.homebar{display:none}
-    .editbanner{top:0}
-    .panel{position:static;width:100%;padding:16px}
+    .scroller{padding-top:env(safe-area-inset-top)}
+    .editbanner{top:0;padding-top:calc(8px + env(safe-area-inset-top))}
+    .navbar{bottom:calc(10px + env(safe-area-inset-bottom))}
+    .loadpill{bottom:calc(84px + env(safe-area-inset-bottom))}
+    .tile{-webkit-touch-callout:none}
+    .mobonly{display:block}
+    .deskonly{display:none!important}
+    /* controls become a bottom sheet, opened from the ☰ button in the profile */
+    .panel{position:fixed;left:0;right:0;bottom:0;top:auto;width:auto;max-height:82dvh;overflow-y:auto;z-index:900;
+      background:#1b1d22;border-radius:18px 18px 0 0;padding:10px 14px calc(20px + env(safe-area-inset-bottom));
+      transform:translateY(105%);transition:transform .28s ease;box-shadow:0 -10px 40px rgba(0,0,0,.5);-webkit-overflow-scrolling:touch}
+    body.sheet-open .panel{transform:none}
+    .sheetbg{display:block;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:899;opacity:0;pointer-events:none;transition:opacity .25s}
+    body.sheet-open .sheetbg{opacity:1;pointer-events:auto}
+    .grab{width:40px;height:5px;border-radius:3px;background:#555;margin:0 auto 10px}
+    .panel h1{font-size:16px}
+    .field{font-size:16px} /* stops iOS zooming into inputs */
+    .modal{z-index:1000}
   }
 </style>
 </head>
 <body>
 
 <!-- ============ Controls ============ -->
+<div class="sheetbg" id="sheetBg"></div>
 <aside class="panel">
+  <div class="grab mobonly"></div>
   <div>
     <h1>AR GRID PLANNER</h1>
     <p class="sub">A mock of your profile to test new posts and grid order before you post for real.</p>
   </div>
 
-  <div class="card" id="loadCard">
+  <div class="card mobonly" id="mobLoadCard">
+    <h2>Load your grid on iPhone</h2>
+    <button class="btn primary full" id="mobShotBtn">📷 Pick profile screenshots</button>
+    <p class="note">On Instagram, screenshot your profile, scroll up a bit, screenshot again (3–4 shots gets ~30 posts). Pick them all here. Rows under the bottom bar are skipped, so overlap your shots.</p>
+    <div class="row">
+      <input id="urlInM" class="field" placeholder="@handle to switch profiles">
+      <button class="btn" id="loadBtnM">Open</button>
+    </div>
+    <p class="note">Each handle keeps its own saved grid on this phone. For the 📥 bookmark method, use the desktop version.</p>
+  </div>
+
+  <div class="card deskonly" id="loadCard">
     <h2>Load any profile</h2>
     <div class="row">
       <input id="urlIn" class="field" placeholder="instagram.com/yourname or @name" value="https://www.instagram.com/adamrindy/">
@@ -268,7 +308,7 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
           <span class="reddot"></span>
         </div>
-        <button class="iconbtn" title="Menu">
+        <button class="iconbtn" title="Menu" id="menuBtn">
           <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
         </button>
       </div>
@@ -501,7 +541,8 @@ function renderGrid() {
 
 }
 function showLoadSteps() {
-  const c = $('loadCard'); c.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (isMobile()) openSheet();
+  const c = isMobile() ? $('mobLoadCard') : $('loadCard'); c.scrollIntoView({ behavior: 'smooth', block: 'start' });
   c.classList.remove('pulse'); void c.offsetWidth; c.classList.add('pulse');
 }
 
@@ -568,7 +609,7 @@ $('grid').addEventListener('pointerdown', e => {
   if (!tile) return;
   if (!editing) {
     // Long-press anywhere on a tile also enters rearrange mode
-    const t = setTimeout(() => { editing = true; renderControls(); startDrag(e, tile); }, 450);
+    const t = setTimeout(() => { editing = true; renderControls(); renderGrid(); if (e.pointerType === 'mouse') startDrag(e, tile); else { toast('Rearrange on: drag tiles, tap Done when finished'); navigator.vibrate?.(15); } }, 450);
     const cancel = () => { clearTimeout(t); window.removeEventListener('pointerup', cancel); window.removeEventListener('pointermove', mv); };
     const sx = e.clientX, sy = e.clientY;
     const mv = ev => { if (Math.hypot(ev.clientX - sx, ev.clientY - sy) > 8) cancel(); };
@@ -876,7 +917,7 @@ function finishReview(replace) {
   S.shape = review.shape;
   if (review.header && $('useHdr').checked) { S.headerImg = review.header; S.useShotHeader = true; }
   if (replace) { S.pending = null; S.pendingAt = 0; snapshotOriginal(); }
-  $('reviewModal').classList.remove('open'); review = null; save(); render();
+  $('reviewModal').classList.remove('open'); review = null; save(); render(); if (isMobile()) closeSheet();
   toast(`Grid now has ${S.grid.length} posts`);
 }
 $('reviewReplace').onclick = () => finishReview(true);
@@ -1035,7 +1076,7 @@ async function savePhone(full) {
       const im = new Image(); im.src = src; try { await im.decode(); } catch { continue; }
       let x = (t.r.left - nr.left) / scaleLive, y = (t.r.top - nr.top) / scaleLive, w = t.r.width / scaleLive, h = t.r.height / scaleLive;
       ctx.save();
-      if (clip) { ctx.beginPath(); ctx.roundRect(clip.x * k, clip.y * k, clip.w * k, clip.h * k, 48 * k); ctx.clip(); }
+      if (clip) { ctx.beginPath(); ctx.roundRect(clip.x * k, clip.y * k, clip.w * k, clip.h * k, (parseFloat(getComputedStyle(document.querySelector('.screen')).borderTopLeftRadius) || 0) * k); ctx.clip(); }
       ctx.beginPath(); ctx.rect(x * k, y * k, w * k, h * k); ctx.clip();
       const it = items().find(i => i.id === t.img.closest('.tile').dataset.id) || {};
       const c = it.crop || { x: 50, y: 50, z: 1 };
@@ -1051,20 +1092,27 @@ async function savePhone(full) {
     for (const t of document.querySelectorAll('#grid .tile .ticon, #grid .tile .badge')) {
       const r = t.getBoundingClientRect(); const x = (r.left - nr.left) / scaleLive, y = (r.top - nr.top) / scaleLive;
       const snap = await htmlToImage.toCanvas(t, { pixelRatio: k, skipFonts: true, width: r.width / scaleLive, height: r.height / scaleLive, style: PIN }).catch(() => null);
-      if (snap && (!clip || (y >= clip.y && y < clip.y + clip.h))) ctx.drawImage(snap, x * k, y * k, r.width / scaleLive * k, r.height / scaleLive * k);
+      if (snap && snap.width && snap.height && (!clip || (y >= clip.y && y < clip.y + clip.h))) ctx.drawImage(snap, x * k, y * k, r.width / scaleLive * k, r.height / scaleLive * k);
     }
     if (!full) for (const el of [document.querySelector('.navbar'), document.querySelector('.homebar')]) {
-      const r = el.getBoundingClientRect();
+      const r = el.getBoundingClientRect(); if (!r.width || !r.height) continue;
       const snap = await htmlToImage.toCanvas(el, { pixelRatio: k, skipFonts: true, filter: opts.filter, width: r.width / scaleLive, height: r.height / scaleLive, style: PIN }).catch(() => null);
-      if (snap) ctx.drawImage(snap, (r.left - nr.left) / scaleLive * k, (r.top - nr.top) / scaleLive * k, r.width / scaleLive * k, r.height / scaleLive * k);
+      if (snap && snap.width && snap.height) ctx.drawImage(snap, (r.left - nr.left) / scaleLive * k, (r.top - nr.top) / scaleLive * k, r.width / scaleLive * k, r.height / scaleLive * k);
     }
     const url = canvas.toDataURL('image/png');
     const a = document.createElement('a');
     const d = new Date(), pad = n => String(n).padStart(2, '0');
     a.download = `${S.handle}-grid-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}${full ? '-full' : ''}.png`;
-    a.href = url; document.body.appendChild(a); a.click(); a.remove();
+    let shared = false;
+    if (isMobile() && navigator.canShare) {
+      try {
+        const file = new File([await (await fetch(url)).blob()], a.download, { type: 'image/png' });
+        if (navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); shared = true; }
+      } catch (e) { if (e.name === 'AbortError') shared = true; }
+    }
+    if (!shared) { a.href = url; document.body.appendChild(a); a.click(); a.remove(); }
     const f = document.createElement('div'); f.className = 'flash'; screen.appendChild(f); setTimeout(() => f.remove(), 500);
-    toast('Saved to your Downloads');
+    toast(isMobile() ? 'Screenshot ready' : 'Saved to your Downloads');
   } catch (e) { console.error(e); toast('Screenshot failed: ' + (e.message || e)); }
   finally {
     content.style.transform = ''; sc.scrollTop = st;
@@ -1075,6 +1123,26 @@ async function savePhone(full) {
 }
 $('shotPhoneBtn').onclick = () => savePhone(false);
 $('shotFullBtn').onclick = () => savePhone(true);
+
+/* ---------- iPhone layout: bottom sheet for controls ---------- */
+const isMobile = () => matchMedia('(max-width:760px)').matches;
+function openSheet() { document.body.classList.add('sheet-open'); }
+function closeSheet() { document.body.classList.remove('sheet-open'); }
+$('menuBtn').onclick = () => isMobile() ? openSheet() : null;
+$('sheetBg').onclick = closeSheet;
+// Panel actions that change the phone close the sheet so you can see the result
+['newPostBtn','addGridBtn','arrangeBtn','resetOrderBtn','shotPhoneBtn','shotFullBtn','mobShotBtn','commitBtn','discardBtn','loadBtnM']
+  .forEach(id => $(id) && $(id).addEventListener('click', () => { if (isMobile()) closeSheet(); }));
+document.querySelectorAll('#themeSeg button,#shapeSeg button').forEach(b => b.addEventListener('click', () => isMobile() && setTimeout(closeSheet, 150)));
+$('mobShotBtn').onclick = () => $('shotBtn').click();
+$('loadBtnM').onclick = () => loadHandle(parseHandle($('urlInM').value));
+$('urlInM').onkeydown = e => { if (e.key === 'Enter') $('loadBtnM').click(); };
+// swipe the sheet down to close
+(() => { let y0 = null; const pn = document.querySelector('.panel');
+  pn.addEventListener('touchstart', e => { y0 = pn.scrollTop <= 0 ? e.touches[0].clientY : null; }, { passive: true });
+  pn.addEventListener('touchmove', e => { if (y0 !== null && e.touches[0].clientY - y0 > 70) { closeSheet(); y0 = null; } }, { passive: true });
+})();
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
 /* ---------- Misc ---------- */
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2200); }
